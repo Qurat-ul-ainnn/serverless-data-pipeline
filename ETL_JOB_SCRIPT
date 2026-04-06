@@ -1,0 +1,56 @@
+import sys
+from awsglue.transforms import *
+from awsglue.utils import getResolvedOptions
+from pyspark.context import SparkContext
+from awsglue.context import GlueContext
+from awsglue.dynamicframe import DynamicFrame
+
+# -------------------------------
+# Initialize Spark and Glue Context
+# -------------------------------
+sc = SparkContext()
+glueContext = GlueContext(sc)
+spark = glueContext.spark_session
+
+# -------------------------------
+# Read raw data from Glue Catalog
+# -------------------------------
+datasource = glueContext.create_dynamic_frame.from_catalog(
+    database="global_conflicts_db",       # Replace with your Glue database
+    table_name="global_conflicts_raw"     # Replace with your Glue table
+)
+
+# -------------------------------
+# Convert to Spark DataFrame for transformations
+# -------------------------------
+df = datasource.toDF()
+
+# -------------------------------
+# Data Cleaning
+# -------------------------------
+df = df.dropDuplicates()  # Remove duplicate rows
+df = df.dropna()          # Drop rows with null values
+
+# Optional: add calculated columns
+# Example:
+# df = df.withColumn("deaths_per_conflict", df["deaths"] / df["conflict_count"])
+
+# -------------------------------
+# Convert back to DynamicFrame
+# -------------------------------
+final_dyf = DynamicFrame.fromDF(df, glueContext, "final_dyf")
+
+# -------------------------------
+# Write processed data to S3 as Parquet with partitioning
+# -------------------------------
+glueContext.write_dynamic_frame.from_options(
+    frame=final_dyf,
+    connection_type="s3",
+    connection_options={
+        "path": "s3://global-conflict-dataset-analysis/processed/",  # Replace with your S3 bucket
+        "partitionKeys": ["year"]  # Partitioning by year
+    },
+    format="parquet"
+)
+
+print("✅ ETL Job completed successfully!")
